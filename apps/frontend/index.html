@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html>
+	<head><title>PlatForm Showcase</title></head>
+	<body>
+		<h1>Platform Showcase</h1>
+		<button onclick="fetch"('/api/work').then(r=>r.json()).then(d=>document.getElementById('out').innerText=JSON.stringify(d))">Send Traffic</button>
+		<pre id="out"></pre>
+	</body>
+</html>

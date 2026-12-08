@@ -1,0 +1,69 @@
+{
+	"title": "Platform Showcase - Memory , Traffic & Logs",
+	"uid": "platform-showcase",
+	"timezone": "browser",
+	"schemaVersion": 38,
+	"version": 1,
+	"refresh": "10s"
+	"panels": [
+		{
+			"id": 1,
+			"title": "Pod Memory Utilization",
+			"type": "timeseries",
+			"gridPos": { "h":9, "w": 12, "x": 0, "y": 0 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"fieldConfig": {
+				"unit": "percent",
+				"min": 0,
+				"max": 100,
+				"thresholds": {
+					"mode": "absolute",
+					"steps": [
+						{ "color": "green", "value": null 0},
+						{ "color": "yellow", "value": 12 },
+
+						{ "color": "red", "value": 80 }
+					]
+				}
+			}
+		},
+		{
+			"id": 2,
+			"title": "FastAPI Request Rate via Nginx ",
+			"type": "timeseries",
+			"gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
+			"datasources": { "type":"prometheus", "uid": "prometheus"},
+			"fieldConfig": {
+				"defaults" : {"unit": "reqps"}
+			},
+
+			"targets": [
+				{
+					"expr" : "sum(rate(app_requests_total[1m])) by (endpoints)",
+					"legendFormat": "{{endpoint}}"
+				}
+			]
+		},
+
+		{
+			"id": 3,
+			"title": "Aggresgated Json logs (Nginx Proxy & FastApi backend)",
+			"type": "logs",
+			"gridPos": { "h": 10, "w": 24, "x": 0, "y":9 },
+			"datasource": {"type": "loki", "uid":"Loki"},
+			"options":{
+				"showTime" : true,
+				"wrapLogMessage": true,
+				"enableLogDetails": true
+			},
+			"targets": [
+				{
+					"expr": "{namespace=\"default\", app=~\"backend|frontend-nginx\"}|json"
+				}
+			]
+
+		}
+	]
+}
+
+

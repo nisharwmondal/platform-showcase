@@ -1,0 +1,50 @@
+name: Platform CI/CD & Observability Verification
+
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  validate-iac:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+      - name: Terraform Format & Validate
+        run: |
+          cd terraform/aws-eks
+          terraform init -backend=false
+          terraform validate
+
+    deploy-and-test-k8s:
+      needs: validate-iac
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+
+        - name: Build Docker Image
+          run: |
+            docker build -t backend:v1 ./apps/backend
+            docker build -t frontend-nginx:v1 ./apps/frontend
+
+        - name: Load Images into Kind
+          run: |
+            kind load docker-image backend:v1 --name platform-showcase
+            kind load docker-image frontend-nginx:v1 --name platform-showcase
+
+        - name: Deploy Redis & App Stack
+          run: |
+            kubectl apply -f k8s/base/
+            kubectl rollout status deployment/backend --timeout=90s
+            kubectl rollout status deployment/frontend-nginx --timeout=90s
+
+        - name: Pass Traffic Through Nginx and Verify Memory
+          run: |
+            kubectl port-forward svc/frontend-nginx 8000:80 &
+            sleep 5
+            python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 80
+            kubectl top pods
+
+
+
