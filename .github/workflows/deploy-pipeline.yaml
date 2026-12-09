@@ -41,7 +41,7 @@ jobs:
         - name: Load Images into Kind Node Runtime
           run: |
             kind load docker-image backend:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
-          kind load docker-image frontend-nginx:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
+            kind load docker-image frontend-nginx:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
 
         - name: Deploy base manifests and perform rolling update
           run: |
