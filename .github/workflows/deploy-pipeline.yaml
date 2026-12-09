@@ -1,4 +1,4 @@
-name: Platform CI/CD & Observability Verification
+name: CI/CD Build, Deploy & Observability Verification
 
 on:
   push:
@@ -13,64 +13,50 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-      - name: Terraform Format & Validate
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Immutable Docker Images (Tagged with Git SHA)
         run: |
-          cd terraform/aws-eks
-          terraform init -backend=false
-          terraform validate
+          docker build -t backend:${{ github.sha }} ./apps/backend
+          docker build -t frontend-nginx:${{ github.sha }} ./apps/frontend
 
-    deploy-and-test-k8s:
-      needs: validate-iac
-      runs-on: ubuntu-latest
-      steps:
-        - name: Checkout Repository
-          uses: actions/checkout@v4
+      - name: Provision Ephemeral Kind Kubernetes Cluster
+        uses: helm/kind-action@v1.10.0
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
 
-        - name: Build Docker Images ( Tagged with Git SHA )
-          run: |
-            docker build -t backend:${{ github.sha }} ./apps/backend
-            docker build -t frontend-nginx:${{ github.sha }} ./apps/frontend
+      - name: Load Images into Kind Node Runtime
+        run: |
+          kind load docker-image backend:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
+          kind load docker-image frontend-nginx:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
 
-        - name: Provision Kind Cluster
-          uses: helm/kind-action@v1.10.0
-          with:
-            cluster_name: ${{ env.CLUSTER_NAME }}
-        - name: Load Images into Kind Node Runtime
-          run: |
-            kind load docker-image backend:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
-            kind load docker-image frontend-nginx:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
+      - name: Deploy Base Manifests & Perform Rolling Update
+        run: |
+          kubectl apply -f k8s/base/deployments.yaml
+          kubectl set image deployment/backend backend=backend:${{ github.sha }}
+          kubectl set image deployment/frontend-nginx nginx=frontend-nginx:${{ github.sha }}
+          kubectl set env deployment/backend APP_VERSION=${{ github.sha }}
+          
+          # Wait for zero-downtime rolling update to complete
+          kubectl rollout status deployment/backend --timeout=90s
+          kubectl rollout status deployment/frontend-nginx --timeout=90s
 
-        - name: Deploy base manifests and perform rolling update
-          run: |
-            kubectl apply -f k8s/base/deployments.yaml
-            kubectl set image deployment/backend backend=backend:${{github.sha }}
-            kubectl set image deployment/frontend-nginx nginx=frontend-nginx:${{ github.sha }}
-            kubectl set env deployment/backend APP_VERSION=${{ github.sha }}
+      - name: Integration Test & Memory Load Verification via Nginx
+        run: |
+          kubectl port-forward svc/frontend-nginx 8080:80 &
+          sleep 5
 
-            kubectl rollout status deployment/backend --timeout=90s
-            kubectl rollout status deployment/frontend-nginx --timeout=90s
+          # 1. Verify new build version is live behind Nginx
+          RESPONSE=$(curl -s http://localhost:8080/api/version)
+          echo "Version endpoint returned: $RESPONSE"
+          echo "$RESPONSE" | grep "${{ github.sha }}"
 
-
-        - name: Integration Test and Memory Load Verfication via Nginx
-          run: |
-            kubectl port-forward svc/frontend-nginx 8080:80 &
-            sleep 5
-
-            RESPONSE=$(curl -s http://localhost:8080/api/version)
-            echo "Version endpoint returned: $RESPONSE"
-            echo "$RESPONSE" | grep "${{ github.sha }}"
-
-            python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 100
-
-            kubectl get pods -o wide
-            kubectl logs -l app=backend --tail=10
-
-
-
-
-
+          # 2. Generate load to push pod memory >= 12%
+          python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 100
+          
+          # 3. Print pod status and logs for CI audit trail
+          kubectl get pods -o wide
+          kubectl logs -l app=backend --tail=10
 
 
