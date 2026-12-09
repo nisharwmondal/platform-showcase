@@ -3,9 +3,14 @@ name: Platform CI/CD & Observability Verification
 on:
   push:
     branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CLUSTER_NAME: platform-showcase
 
 jobs:
-  validate-iac:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,30 +26,51 @@ jobs:
       needs: validate-iac
       runs-on: ubuntu-latest
       steps:
-        - uses: actions/checkout@v4
+        - name: Checkout Repository
+          uses: actions/checkout@v4
 
-        - name: Build Docker Image
+        - name: Build Docker Images ( Tagged with Git SHA )
           run: |
-            docker build -t backend:v1 ./apps/backend
-            docker build -t frontend-nginx:v1 ./apps/frontend
+            docker build -t backend:${{ github.sha }} ./apps/backend
+            docker build -t frontend-nginx:${{ github.sha }} ./apps/frontend
 
-        - name: Load Images into Kind
+        - name: Provision Kind Cluster
+          uses: helm/kind-action@v1.10.0
+          with:
+            cluster_name: ${{ env.CLUSTER_NAME }}
+        - name: Load Images into Kind Node Runtime
           run: |
-            kind load docker-image backend:v1 --name platform-showcase
-            kind load docker-image frontend-nginx:v1 --name platform-showcase
+            kind load docker-image backend:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
+          kind load docker-image frontend-nginx:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
 
-        - name: Deploy Redis & App Stack
+        - name: Deploy base manifests and perform rolling update
           run: |
-            kubectl apply -f k8s/base/
+            kubectl apply -f k8s/base/deployments.yaml
+            kubectl set image deployment/backend backend=backend:${{github.sha }}
+            kubectl set image deployment/frontend-nginx nginx=frontend-nginx:${{ github.sha }}
+            kubectl set env deployment/backend APP_VERSION=${{ github.sha }}
+
             kubectl rollout status deployment/backend --timeout=90s
             kubectl rollout status deployment/frontend-nginx --timeout=90s
 
-        - name: Pass Traffic Through Nginx and Verify Memory
+
+        - name: Integration Test and Memory Load Verfication via Nginx
           run: |
-            kubectl port-forward svc/frontend-nginx 8000:80 &
+            kubectl port-forward svc/frontend-nginx 8080:80 &
             sleep 5
-            python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 80
-            kubectl top pods
+
+            RESPONSE=$(curl -s http://localhost:8080/api/version)
+            echo "Version endpoint returned: $RESPONSE"
+            echo "$RESPONSE" | grep "${{ github.sha }}"
+
+            python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 100
+
+            kubectl get pods -o wide
+            kubectl logs -l app=backend --tail=10
+
+
+
+
 
 
 

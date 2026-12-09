@@ -13,6 +13,7 @@ logger = logging.getLogger("backend")
 
 app = FastAPI()
 redis_client = redis.Redis(host=os.getenv("REDIS_HOST", "redis"), port=6379, decode_responses=True)
+APP_VERSION=os.getenv("APP_VERSION", "v2.0.0")
 
 REQUEST_COUNT = Counter("app_requests_total", "Total HTTP requests", ["method", "endpoint"])
 REQUEST_LATENCY = Histogram("app_request_latency_seconds", "Request latency", ["endpoint"])
@@ -23,6 +24,13 @@ MEMORY_BUFFER = []
 @app.get("/api/health")
 def health():
     return {"status": "healthy"}
+
+@app.get("/api/version")
+def version():
+    REQUEST_COUNT.labels(method="GET", endpoint("/api/version").inc()
+    logger.info(json.dumos({"level": "info", "event": "version_checked", "version": APP_VERSION}))
+    return {"service": "backend", "version": APP_VERSION}
+
 
 @app.get("/api/work")
 def do_work(mb: int = 1):
