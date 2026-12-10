@@ -34,7 +34,8 @@ jobs:
       - name: Deploy Manifests with Git SHA
         run: |
           sed -i "s|backend:v1|backend:${{ github.sha }}|g" k8s/base/deployments.yaml
-          sed -i 's|frontend-nginx:v1|frontend-nginx:${{ github.sha }}|g" k8s/base/deployments.yaml
+          sed -i "s|frontend-nginx:v1|frontend-nginx:${{ github.sha }}|g" k8s/base/deployments.yaml
+          
           kubectl apply -f k8s/base/deployments.yaml
           kubectl set env deployment/backend APP_VERSION=${{ github.sha }}
           
