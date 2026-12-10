@@ -31,11 +31,11 @@ jobs:
           kind load docker-image backend:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
           kind load docker-image frontend-nginx:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
 
-      - name: Deploy Base Manifests & Perform Rolling Update
+      - name: Deploy Manifests with Git SHA
         run: |
+          sed -i "s|backend:v1|backend:${{ github.sha }}|g" k8s/base/deployments.yaml
+          sed -i 's|frontend-nginx:v1|frontend-nginx:${{ github.sha }}|g" k8s/base/deployments.yaml
           kubectl apply -f k8s/base/deployments.yaml
-          kubectl set image deployment/backend backend=backend:${{ github.sha }}
-          kubectl set image deployment/frontend-nginx nginx=frontend-nginx:${{ github.sha }}
           kubectl set env deployment/backend APP_VERSION=${{ github.sha }}
           
           # Wait for zero-downtime rolling update to complete
