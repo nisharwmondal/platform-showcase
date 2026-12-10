@@ -51,12 +51,12 @@ spec:
         imagePullPolicy: Never
         ports:
         - containerPort: 8000
-          readinessProbe:
-            httpGet:
-              path: /api/health
-              port: 8000
-            initialDelaySeconds: 3
-            periodSeconds: 3
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 8000
+          initialDelaySeconds: 3
+          periodSeconds: 3
         resources:
           requests:
             cpu: "100m"
