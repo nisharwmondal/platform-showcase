@@ -51,7 +51,7 @@ jobs:
           RESPONSE=$(curl -s --retry 10 --retry-delay 3 --retry-all-errors http://localhost:8080/api/version)
           echo "Version endpoint returned: $RESPONSE"
           echo "$RESPONSE" | grep "${{ github.sha }}"
-          if ! echo "$RESPONSE" | grep -q "${{ githib.sha }}"; then
+          if ! echo "$RESPONSE" | grep -q "${{ github.sha }}"; then
           echo " X Version check failed! Dumping diagnostics"
           kubectl get pods -o wide
           kubectl logs -l app=backend --tail=30
