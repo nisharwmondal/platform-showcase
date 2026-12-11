@@ -2,8 +2,9 @@
 <html>
 	<head><title>PlatForm Showcase</title></head>
 	<body>
-		<h1>Platform Showcase</h1>
-		<button onclick="fetch"('/api/work').then(r=>r.json()).then(d=>document.getElementById('out').innerText=JSON.stringify(d))">Send Traffic</button>
+		<h1>Platform Showcase - Release v3.0</h1>
+		<button onclick="fetch('/api/work').then(r=r.json()).then(d=>document.getElementById('out').innerText=JSON.stringify(d, null, 2))">Generate Load</button>
+		<button onclick="fetch('/api/version').then(r=>r.json()).then(d=>document.getElementById('out').innerText=JSON.stringify(d, null, 2))">Check Build Version</button>
 		<pre id="out"></pre>
 	</body>
 </html>

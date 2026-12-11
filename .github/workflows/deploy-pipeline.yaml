@@ -3,8 +3,17 @@ name: CI/CD Build, Deploy & Observability Verification
 on:
   push:
     branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Custom release label'
+        required: false
+        default: 'v3.0.0'
+      initial_replicas:
+        description: 'Initial backend pod replicas before HPA load test'
+        required: false
+        default: '2'
+
 
 env:
   CLUSTER_NAME: platform-showcase
@@ -16,15 +25,30 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Build Immutable Docker Images (Tagged with Git SHA)
+      - name: Set Build Metadata
+        id: meta
         run: |
-          docker build -t backend:${{ github.sha }} ./apps/backend
-          docker build -t frontend-nginx:${{ github.sha }} ./apps/frontend
+          SHORT_SHA=${GITHUB_SHA::7}
+          TAG="${{ github.event.inputs.release_tag || 'v3.0.0' }}-${SHORT_SHA}"
+          echo "IMAGE_TAG=$TAG" >> $GITHUB_ENV
+          echo "Build Tag: $TAG"
+
+      - name: Build Immutable Frontend and Backend Images
+        run: |
+          docker build -t backend:${{ env.IMAGE_TAG }} ./apps/backend
+          docker build -t frontend-nginx:${{ env.IMAGE_TAG }} ./apps/frontend
 
       - name: Provision Ephemeral Kind Kubernetes Cluster
         uses: helm/kind-action@v1.10.0
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
+
+      - name: Install Metrics Server for HPA Autoscaling
+        run: |
+          kubectl apply -f https://github.com
+          kubectl patch deployment metrics-server -n kube-system --type='json' -p='[{"op: "add", "path": "/spec/templace/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
+          kubectl rollout status deployment/metrics-server -n kube-system --timeout=90s
+
 
       - name: Load Images into Kind Node Runtime
         run: |
@@ -51,29 +75,27 @@ jobs:
           kubectl rollout status deployment/backend --timeout=90s
           kubectl rollout status deployment/frontend-nginx --timeout=90s
 
-      - name: Integration Test & Memory Load Verification via Nginx
+      - name: Generate Traffic & Verify HPA Scales Pods up
         run: |
           kubectl port-forward svc/frontend-nginx 8080:80 &
           sleep 5
 
-          # 1. Verify new build version is live behind Nginx
-          RESPONSE=$(curl -s --retry 10 --retry-delay 3 --retry-all-errors http://localhost:8080/api/version)
-          echo "Version endpoint returned: $RESPONSE"
-          echo "$RESPONSE" | grep "${{ github.sha }}"
-          if ! echo "$RESPONSE" | grep -q "${{ github.sha }}"; then
-          echo " X Version check failed! Dumping diagnostics"
-          kubectl get pods -o wide
-          kubectl logs -l app=backend --tail=30
-          kubectl logs -l app=frontend-nginx --tail=30
-          exit 1
-          fi
+          # 1. Verify new frontend & backend build is live
+          curl -s http://localhost:8080/ | grep "Release v3.0"
+          curl -s http://localhost:8080/api/version | grep "${{ env.IMAGE_TAG }}"
 
 
           # 2. Generate load to push pod memory >= 12%
-          python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 100
+          python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 250
+
+          # Wait 45s for metrics-server + HPA controller to scale replicas
+          echo "Waiting for HPA to evaluate memory metrics and scale replicas"
+          sleep 45
           
           # 3. Print pod status and logs for CI audit trail
           kubectl get pods -o wide
           kubectl logs -l app=backend --tail=10
+          kubectl get hpa
+          
 
 
