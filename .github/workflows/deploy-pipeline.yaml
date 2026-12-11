@@ -38,6 +38,14 @@ jobs:
           
           kubectl apply -f k8s/base/deployments.yaml
           kubectl set env deployment/backend APP_VERSION=${{ github.sha }}
+
+          if ! kubectl rollout status deployment/backend --timeout=90s; then 
+          echo " Backend rollout failed. Dumping pod events"
+          kubectl get pods -o wide
+          kubectl describe pods -l app=backend
+          kubectl logs -l app=backend --all-container=true --tail=50
+          exit 1
+          fi
           
           # Wait for zero-downtime rolling update to complete
           kubectl rollout status deployment/backend --timeout=90s
