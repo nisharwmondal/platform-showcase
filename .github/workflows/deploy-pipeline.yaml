@@ -52,8 +52,8 @@ jobs:
 
       - name: Load Images into Kind Node Runtime
         run: |
-          kind load docker-image backend:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
-          kind load docker-image frontend-nginx:${{ github.sha }} --name ${{ env.CLUSTER_NAME }}
+          kind load docker-image backend:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
+          kind load docker-image frontend-nginx:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
 
       - name: Deploy Manifests with Git SHA
         run: |
