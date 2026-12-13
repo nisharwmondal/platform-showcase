@@ -10,22 +10,22 @@ spec:
   minReplicas: 2
   maxReplicas: 5
   metrics:
-    - type: Resource
-      resource:
+  - type: Resource
+    resource:
         name: memory
         target:
           type: Utilization
           averageUtilization: 12
-    - type: Resource
+  - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
           averageUtilization: 50
-    behavior:
+  behavior:
       scaleUp:
         stabilizationWindowSeconds: 15
         policies:
-          - type: Pods
-            value: 2
-            periodSeconds: 15
+        - type: Pods
+          value: 2
+          periodSeconds: 15
