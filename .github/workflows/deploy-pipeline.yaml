@@ -63,7 +63,7 @@ jobs:
           kubectl apply -f k8s/base/deployments.yaml
           kubectl apply -f k8s/base/hpa.yaml
           kubectl scale deployment/backend --replicas=${{ github.event.inputs.initial_replicas || '2' }}
-          kubectl sent env deployment/backend APP_VERSION=${{ env.IMAGE_TAG }}
+          kubectl set env deployment/backend APP_VERSION=${{ env.IMAGE_TAG }}
 
           if ! kubectl rollout status deployment/backend --timeout=90s; then 
           echo " Backend rollout failed. Dumping pod events"
