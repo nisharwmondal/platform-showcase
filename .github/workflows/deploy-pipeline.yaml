@@ -55,13 +55,15 @@ jobs:
           kind load docker-image backend:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
           kind load docker-image frontend-nginx:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
 
-      - name: Deploy Manifests with Git SHA
+      - name: Deploy HPA and perform Rolling Update
         run: |
-          sed -i "s|backend:v1|backend:${{ github.sha }}|g" k8s/base/deployments.yaml
-          sed -i "s|frontend-nginx:v1|frontend-nginx:${{ github.sha }}|g" k8s/base/deployments.yaml
+          sed -i "s|backend:v1|backend:${{ env.IMAGE_TAG }}|g" k8s/base/deployments.yaml
+          sed -i "s|frontend-nginx:v1|frontend-nginx:${{ env.IMAGE_TAG }}|g" k8s/base/deployments.yaml
           
           kubectl apply -f k8s/base/deployments.yaml
-          kubectl set env deployment/backend APP_VERSION=${{ github.sha }}
+          kubectl apply -f k8s/base/hpa.yaml
+          kubectl scale deployment/backend --replicas=${{ github.event.inputs.initial_replicas || '2' }}
+          kubectl sent env deployment/backend APP_VERSION=${{ env.IMAGE_TAG }}
 
           if ! kubectl rollout status deployment/backend --timeout=90s; then 
           echo " Backend rollout failed. Dumping pod events"
