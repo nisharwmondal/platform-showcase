@@ -17,7 +17,7 @@ spec:
           type: Utilization
           averageUtilization: 12
   - type: Resource
-      resource:
+    resource:
         name: cpu
         target:
           type: Utilization
