@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:15-alpine
+        env:
+        - name: POSTGRES_DB
+          value: "transactions"
+        - name: POSTGRES_USER
+          value: "app"
+        - name: POSTGRES_PASSWORD
+          value: "securepass026"
+        ports:
+        - containerPort: 5432
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+  - port: 5432
+    targetPort: 5432
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sftp-mft
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sftp-mft
+  template:
+    metadata:
+      labels:
+        app: sftp-mft
+    spec:
+      containers:
+      - name: sftp
+        image: atmoz/sftp:alpine
+        args: ["mftuser:mftpass2026:::inbound,processed,error"]
+        ports:
+        - containerPort: 22
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: sftp-mft
+spec:
+  selector:
+    app: sftp-mft
+  ports:
+  - port: 22
+    targetPort: 22

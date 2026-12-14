@@ -1,0 +1,103 @@
+name: CI/CD Build, Deploy & Observability Verification
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Custom release label'
+        required: false
+        default: 'v3.0.0'
+      initial_replicas:
+        description: 'Initial backend pod replicas before HPA load test'
+        required: false
+        default: '2'
+
+
+env:
+  CLUSTER_NAME: platform-showcase
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set Build Metadata
+        id: meta
+        run: |
+          SHORT_SHA=${GITHUB_SHA::7}
+          TAG="${{ github.event.inputs.release_tag || 'v3.0.0' }}-${SHORT_SHA}"
+          echo "IMAGE_TAG=$TAG" >> $GITHUB_ENV
+          echo "Build Tag: $TAG"
+
+      - name: Build Immutable Frontend and Backend Images
+        run: |
+          docker build -t backend:${{ env.IMAGE_TAG }} ./apps/backend
+          docker build -t frontend-nginx:${{ env.IMAGE_TAG }} ./apps/frontend
+
+      - name: Provision Ephemeral Kind Kubernetes Cluster
+        uses: helm/kind-action@v1.10.0
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+
+      - name: Install Metrics Server for HPA Autoscaling
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+          kubectl patch deployment metrics-server -n kube-system --type='json' -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
+          kubectl rollout status deployment/metrics-server -n kube-system --timeout=90s
+
+
+      - name: Load Images into Kind Node Runtime
+        run: |
+          kind load docker-image backend:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
+          kind load docker-image frontend-nginx:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
+
+      - name: Deploy HPA and perform Rolling Update
+        run: |
+          sed -i "s|backend:v1|backend:${{ env.IMAGE_TAG }}|g" k8s/base/deployments.yaml
+          sed -i "s|frontend-nginx:v1|frontend-nginx:${{ env.IMAGE_TAG }}|g" k8s/base/deployments.yaml
+          
+          kubectl apply -f k8s/base/deployments.yaml
+          kubectl apply -f k8s/base/hpa.yaml
+          kubectl scale deployment/backend --replicas=${{ github.event.inputs.initial_replicas || '2' }}
+          kubectl set env deployment/backend APP_VERSION=${{ env.IMAGE_TAG }}
+
+          if ! kubectl rollout status deployment/backend --timeout=90s; then 
+          echo " Backend rollout failed. Dumping pod events"
+          kubectl get pods -o wide
+          kubectl describe pods -l app=backend
+          kubectl logs -l app=backend --all-container=true --tail=50
+          exit 1
+          fi
+          
+          # Wait for zero-downtime rolling update to complete
+          kubectl rollout status deployment/backend --timeout=90s
+          kubectl rollout status deployment/frontend-nginx --timeout=90s
+
+      - name: Generate Traffic & Verify HPA Scales Pods up
+        run: |
+          kubectl port-forward svc/frontend-nginx 8080:80 &
+          sleep 5
+
+          # 1. Verify new frontend & backend build is live
+          curl -s http://localhost:8080/ | grep "Release v3.0"
+          curl -s http://localhost:8080/api/version | grep "${{ env.IMAGE_TAG }}"
+
+
+          # 2. Generate load to push pod memory >= 12%
+          python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 250
+
+          # Wait 45s for metrics-server + HPA controller to scale replicas
+          echo "Waiting for HPA to evaluate memory metrics and scale replicas"
+          sleep 45
+          
+          # 3. Print pod status and logs for CI audit trail
+          kubectl get pods -o wide
+          kubectl logs -l app=backend --tail=10
+          kubectl get hpa
+          
+
+

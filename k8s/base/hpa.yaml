@@ -29,3 +29,8 @@ spec:
         - type: Pods
           value: 2
           periodSeconds: 15
+      scaleDown:
+        policies:
+          - type: Pods
+            value: 2
+            periodSeconds: 15

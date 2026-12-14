@@ -95,16 +95,19 @@ spec:
     spec:
       containers:
       - name: nginx
-        image: frontend-nginx:v1
+        image: frontend-nginx:v4.0.0
+        imagePullPolicy: Never
         ports:
         - containerPort: 80
-        resources:
-          requests:
-            cpu: "50m"
-            memory: "64Mi"
-          limits:
-            cpu: "150m"
-            memory: "128Mi"
+        - containerPort: 443
+        volumeMounts:
+        - name: tls-certs
+          mountPath: /etc/nginx/certs
+          readOnly: true
+      volumes:
+      - name: tls-certs
+        secret:
+          secretName: frontend-tls-secret
 ---
 apiVersion: v1
 kind: Service
@@ -114,6 +117,10 @@ spec:
   selector:
     app: frontend-nginx
   ports:
-  - port: 80
+  - name: http
+    port: 80
     targetPort: 80
+  - name: https
+    port: 443
+    targetPort: 443
 

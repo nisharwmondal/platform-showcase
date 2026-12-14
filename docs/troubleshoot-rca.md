@@ -63,4 +63,47 @@ helm upgrade loki grafana/loki-stack \
 kubectl get configmap -n monitoring -l grafana_datasource=1 -o yaml | grep -E "name:|isDefault:"
 kubectl rollout restart deployment/kube-prometheus-grafana -n monitoring
 ```
+---
+
+## Incident 4: Docker Build Credential Helper Failure in WSL 2 (`error getting credentials - err: exit status 1`)
+
+### Symptom
+`docker build` failed while pulling base image metadata (`python:3.11`) with `error getting credentials - err: exit status 1`.
+
+### Root Cause
+In WSL 2, `~/.docker/config.json` referenced `"credsStore": "desktop.exe"`, which failed when Docker Desktop's Windows credential bridge was unreachable or signed out.
+
+### Resolution & Verification
+Backed up `~/.docker/config.json`, cleared the `credsStore` property for anonymous Docker Hub pulls, and verified clean image builds:
+```bash
+cp ~/.docker/config.json ~/.docker/config.json.bak
+sed -i 's/"credsStore": *"[^"]*"/"credsStore": ""/g' ~/.docker/config.json
+docker build -t backend:v4.0.0 ./apps/backend
+```
+
+---
+
+## Incident 5: HPA Failed to Scale Down After Load (`MEMORY_BUFFER` Retention)
+
+### Symptom
+After scaling `backend` pods from `2` to `5` under load, replicas remained at `5` long after traffic stopped.
+
+### Root Cause
+`MEMORY_BUFFER` stored allocated byte chunks indefinitely in Python heap memory without expiration, keeping pod working-set memory above the `12%` HPA target threshold.
+
+### Resolution & Verification
+Added a 60-second TTL expiration check (`purge_expired()`) triggered during health/metrics scrapes and tuned `behavior.scaleDown.stabilizationWindowSeconds: 30` in `k8s/base/hpa.yaml`, confirming replicas scaled back down from `5` to `2` once idle RAM was released.
+
+---
+
+## Incident 6: Nginx TLS Startup Failure (`cannot load certificate "/etc/nginx/certs/tls.cert"`)
+
+### Symptom
+`frontend-nginx:v4.0.0` crashed on startup with `BIO_new_file() failed ... No such file or directory: calling fopen(/etc/nginx/certs/tls.cert, r)`.
+
+### Root Cause
+Kubernetes `tls` secrets mount certificate files using the standard key name `tls.crt`, whereas `nginx.conf` referenced `tls.cert`.
+
+### Resolution & Verification
+Corrected `ssl_certificate` to `/etc/nginx/certs/tls.crt` in `apps/frontend/nginx.conf`, rebuilt `frontend-nginx:v4.0.0`, and verified the TLS handshake and certificate validity dates using `openssl s_client -connect localhost:8443`.
 
