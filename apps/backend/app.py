@@ -87,7 +87,7 @@ def metrics():
 def ingest_mft_batch():
     init_db()
     transport = paramiko.Transport(("sftp-mft", 22))
-    transport.connect(username="mftuser", password="MftPass2026")
+    transport.connect(username="mftuser", password="mftpass2026")
     sftp = paramiko.SFTPClient.from_transport(transport)
 
     files = sftp.listdir("/inbound")
