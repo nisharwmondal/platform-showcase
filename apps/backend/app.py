@@ -1,5 +1,5 @@
 import json
-import loggin
+import logging
 import os
 import socket
 import time
@@ -28,7 +28,7 @@ SFTP_USER=os.getenv("SFTP_USER", "mftuser")
 SFTP_PASSWORD=os.getenv("SFTP_PASSWORD", "mftpass2026")
 APP_VERSION=os.getenv("APP_VERSION", "v4.0.0")
 
-redis_client=redis.Redis(host-REDIS_HOST, port=6379, decode_responses=True)
+redis_client=redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True)
 
 REQUEST_COUNT=Counter("app_requests_total", "Total HTTP requests",["method","endpoint"])
 REQUEST_LATENCY= Histogram("app_request_latency_seconds", "Request latency", ["endpoint"])
