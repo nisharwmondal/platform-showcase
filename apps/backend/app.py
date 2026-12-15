@@ -116,7 +116,7 @@ def ingest_mft_batch():
         for fname in files:
             remote_in=f"/inbound/{fname}"
             with sftp.open(remote_in, "r") as f:
-                lines = [line.strip() for lin in f.readlines() if line.strip()]
+                lines = [line.strip() for line in f.readlines() if line.strip()]
 
             with conn.cursor() as cur:
                 cur.execute("INSERT INTO mft_settlements (filename, record_count, status) VALUES (%s, %s, %s)",
