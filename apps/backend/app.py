@@ -11,23 +11,23 @@ import redis
 
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger("backend")
+
 def init_db():
-    conn=psycopg2.connect(
-            host="postgres", database="transactions", user="app", password="securepass2026"
-            )
+    conn = psycopg2.connect(
+        host="postgres", database="transactions", user="sre_app", password="SreSecurePass2026"
+    )
     with conn.cursor() as cur:
-      cur.execute("""  
-        CREATE TABLE IF NOT EXISTS mft_settlements (
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mft_settlements (
                 id SERIAL PRIMARY KEY,
-                filename_VARCHAR(128),
+                filename VARCHAR(128),
                 record_count INT,
                 status VARCHAR(32),
                 processed_at TIMESTAMP DEFAULT NOW()
-                );
+            );
         """)
     conn.commit()
     conn.close()
-
 
 app = FastAPI()
 redis_client = redis.Redis(host=os.getenv("REDIS_HOST", "redis"), port=6379, decode_responses=True)
@@ -81,31 +81,32 @@ def do_work(mb: int = 1):
 def metrics():
     purge_expired()
     return PlainTextResponse(generate_latest())
+
+
 @app.post("/api/mft/ingest")
 def ingest_mft_batch():
     init_db()
-    transport=paramiko.Transport(("sftp-mft", 22))
-    transport.connect(username="user", password="pass2026")
-    sftp=paramiko.SFTPClient.from_transport(transport)
+    transport = paramiko.Transport(("sftp-mft", 22))
+    transport.connect(username="mftuser", password="MftPass2026")
+    sftp = paramiko.SFTPClient.from_transport(transport)
 
-    files=sftp.listdir("/inbound")
+    files = sftp.listdir("/inbound")
     processed = []
     conn = psycopg2.connect(
-            host="postgres", database="transactions", user="app", password="securepass2026"
-            )
+        host="postgres", database="transactions", user="sre_app", password="SreSecurePass2026"
+    )
 
     for fname in files:
-        remote_in=f"/inbounc/{fname}"
+        remote_in = f"/inbound/{fname}"
         with sftp.open(remote_in, "r") as f:
-            lines=[line.strip() for line in f.readlines() if line.strip()]
+            lines = [line.strip() for line in f.readlines() if line.strip()]
         with conn.cursor() as cur:
             cur.execute(
-                    "INSERT INTO mft_settlements (filename, record_count, status) VALUES (%s, %s, %s)",
-                    (fname, len(lines), "PROCESSED")
-                    )
-            sftp.rename(remote_in, f"/processed/{fname}")
-            processed.append({"file": fname, "records": len(lines)})
-
+                "INSERT INTO mft_settlements (filename, record_count, status) VALUES (%s, %s, %s)",
+                (fname, len(lines), "PROCESSED")
+            )
+        sftp.rename(remote_in, f"/processed/{fname}")
+        processed.append({"file": fname, "records": len(lines)})
 
     conn.commit()
     conn.close()
