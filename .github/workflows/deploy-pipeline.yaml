@@ -22,7 +22,7 @@ jobs:
       - name: Set Build Metadata
         run: |
           SHORT_SHA=${GITHUB_SHA::7}
-          echo "IMAGE_TAG={{ github.event.inputs.release_tag || 'v4.0.0' }}-${SHORT_SHA}" >> $GITHUB_ENV
+          echo "IMAGE_TAG=${{ github.event.inputs.release_tag || 'v4.0.0' }}-${SHORT_SHA}" >> $GITHUB_ENV
 
       - name: Build immutable frontend and backend Images
         run: |
