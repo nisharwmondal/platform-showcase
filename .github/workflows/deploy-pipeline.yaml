@@ -51,7 +51,7 @@ jobs:
           mkdir -p certs
           openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
             -keyout certs/tls.key -out certs/tls.crt \
-            -subj "/CN=sre-showcase.local/O=PlatformEngineering"
+            -subj "/CN=showcase.local/O=PlatformEngineering"
           kubectl create secret tls frontend-tls-secret --cert=certs/tls.crt --key=certs/tls.key
 
       - name: Deploy Data Services, Apps & HPA
@@ -75,7 +75,7 @@ jobs:
           sleep 3
 
           # 1. Verify SSL/TLS Certificate
-          echo | openssl s_client -connect localhost:8443 -servername sre-showcase.local 2>/dev/null \
+          echo | openssl s_client -connect localhost:8443 -servername showcase.local 2>/dev/null \
             | openssl x509 -noout -subject -dates
 
           # 2. Verify HTTPS Health & Version
@@ -84,7 +84,7 @@ jobs:
           # 3. Test SFTP -> PostgreSQL MFT Ingestion
           kubectl exec deployment/sftp-mft -- sh -c 'printf "TXN1001,250.00,APPROVED\nTXN1002,89.50,APPROVED\n" > /home/mftuser/inbound/ci_batch.csv && chown 1001:100 /home/mftuser/inbound/ci_batch.csv'
           curl -sk -X POST https://localhost:8443/api/mft/ingest | grep "ci_batch.csv"
-          kubectl exec deployment/postgres -- psql -U sre_app -d transactions -c "SELECT * FROM mft_settlements;"
+          kubectl exec deployment/postgres -- psql -U app -d transactions -c "SELECT * FROM mft_settlements;"
 
           # 4. Run Memory Load Test (>= 12% RAM)
           python3 -c "
