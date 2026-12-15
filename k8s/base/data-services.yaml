@@ -21,7 +21,7 @@ spec:
         - name: POSTGRES_USER
           value: "app"
         - name: POSTGRES_PASSWORD
-          value: "securepass026"
+          value: "securepass2026"
         ports:
         - containerPort: 5432
 ---
