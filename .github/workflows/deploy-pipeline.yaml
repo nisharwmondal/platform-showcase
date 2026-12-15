@@ -31,13 +31,14 @@ jobs:
           docker build -t frontend-nginx:${{ env.IMAGE_TAG }} ./apps/frontend
 
       - name: Provision Ephemeral Kind Cluster
-        uses: helm/kind-action@v1.10.0
+        uses: helm/kind-action@v1.12.0
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
+          kubectl_version: v1.31.0
 
       - name: Install Metrics Server for HPA
         run: |
-          kubectl apply -f https://github.com
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
           kubectl patch deployment metrics-server -n kube-system --type='json' \
             -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
           kubectl rollout status deployment/metrics-server -n kube-system --timeout=90s
