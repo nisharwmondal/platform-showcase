@@ -12,7 +12,7 @@ import redis
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger("backend")
 def init_db():
-    conn=pyscopg2.connect(
+    conn=psycopg2.connect(
             host="postgres", database="transactions", user="app", password="securepass2026"
             )
     with conn.cursor() as cur:
