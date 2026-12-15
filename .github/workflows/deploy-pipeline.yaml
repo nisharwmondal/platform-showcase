@@ -82,9 +82,18 @@ jobs:
           curl -sk https://localhost:8443/api/version | grep "${{ env.IMAGE_TAG }}"
 
           # 3. Test SFTP -> PostgreSQL MFT Ingestion
-          kubectl exec deployment/sftp-mft -- sh -c 'printf "TXN1001,250.00,APPROVED\nTXN1002,89.50,APPROVED\n" > /home/mftuser/inbound/ci_batch.csv && chown 1001:100 /home/mftuser/inbound/ci_batch.csv'
-          curl -sk -X POST https://localhost:8443/api/mft/ingest | grep "ci_batch.csv"
+                    # 3. Test SFTP -> PostgreSQL MFT Ingestion
+          kubectl exec deployment/sftp-mft -- sh -c 'chown -R 1001:100 /home/mftuser/inbound /home/mftuser/processed /home/mftuser/error && printf "TXN1001,250.00,APPROVED\nTXN1002,89.50,APPROVED\n" > /home/mftuser/inbound/ci_batch.csv && chown 1001:100 /home/mftuser/inbound/ci_batch.csv'
+
+          INGEST_RES=$(curl -sk -w "\nHTTP_STATUS:%{http_code}" -X POST https://localhost:8443/api/mft/ingest)
+          echo "MFT Ingest Response: $INGEST_RES"
+          if ! echo "$INGEST_RES" | grep -q "ci_batch.csv"; then
+            kubectl logs -l app=backend --tail=30
+            exit 1
+          fi
+
           kubectl exec deployment/postgres -- psql -U app -d transactions -c "SELECT * FROM mft_settlements;"
+
 
           # 4. Run Memory Load Test (>= 12% RAM)
           python3 -c "
