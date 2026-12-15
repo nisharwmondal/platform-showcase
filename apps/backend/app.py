@@ -86,7 +86,7 @@ def metrics():
 @app.post("/api/mft/ingest")
 def ingest_mft_batch():
     init_db()
-    transport = paramiko.Transport(("sftp-mft", 22), timeout=5)
+    sock=socket.create_connection(("sftp-mft", 22), timeout=5)
     transport=paramiko.Transport(sock)
     transport.banner_timeout = 5
     transport.auth_timeout=5
