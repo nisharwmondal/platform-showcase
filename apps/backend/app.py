@@ -133,7 +133,7 @@ def ingest_mft_batch():
         return {"version": APP_vERSION, "processed_batches": processed}
 
     except Exception as e:
-        logger.error(json.dumps({"level":"error", "event":"mft_ingest_failed", "erro": str(e)}))
+        logger.error(json.dumps({"level":"error", "event":"mft_ingest_failed", "error": str(e)}))
         raise HTTPException(status_code=500, detail=f"MFT Ingest Error:{str(e)}")
     finally:
         if conn:
