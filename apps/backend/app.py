@@ -14,7 +14,7 @@ logger = logging.getLogger("backend")
 
 def init_db():
     conn = psycopg2.connect(
-        host="postgres", database="transactions", user="sre_app", password="SreSecurePass2026"
+        host="postgres", database="transactions", user="app", password="SreSecurePass2026"
     )
     with conn.cursor() as cur:
         cur.execute("""
@@ -93,7 +93,7 @@ def ingest_mft_batch():
     files = sftp.listdir("/inbound")
     processed = []
     conn = psycopg2.connect(
-        host="postgres", database="transactions", user="sre_app", password="SreSecurePass2026"
+        host="postgres", database="transactions", user="app", password="SreSecurePass2026"
     )
 
     for fname in files:
