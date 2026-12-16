@@ -82,7 +82,7 @@ jobs:
           curl -sk https://localhost:8443/api/version | grep "${{ env.IMAGE_TAG }}"
 
           # 3. Test SFTP -> PostgreSQL MFT Ingestion
-                    # 3. Test SFTP -> PostgreSQL MFT Ingestion
+                    
           kubectl exec deployment/sftp-mft -- sh -c 'chown -R 1001:100 /home/mftuser/inbound /home/mftuser/processed /home/mftuser/error && printf "TXN1001,250.00,APPROVED\nTXN1002,89.50,APPROVED\n" > /home/mftuser/inbound/ci_batch.csv && chown 1001:100 /home/mftuser/inbound/ci_batch.csv'
 
           INGEST_RES=$(curl -sk -w "\nHTTP_STATUS:%{http_code}" -X POST https://localhost:8443/api/mft/ingest)
