@@ -122,7 +122,7 @@ def ingest_mft_batch():
 
         chan=transport.open_session(timeout=5)
         chan.settimeout(5.0)
-        chan.invoke_subsytem("sftp")
+        chan.invoke_subsystem("sftp")
         sftp=paramiko.SFTPClient(chan)
         logger.info(json.dumps({"level": "info", "event": "sftp_channel_opened"}))
 
