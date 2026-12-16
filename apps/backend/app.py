@@ -119,6 +119,13 @@ def ingest_mft_batch():
         transport.auth_timeout = 5
         transport.connect(username=SFTP_USER, password=SFTP_PASSWORD)
 
+
+        chan=transport.open_session(timeout=5)
+        chan.settimeout(5.0)
+        chan.invoke_subsytem("sftp")
+        sftp=paramiko.SFTPClient(chan)
+        logger.info(json.dumps({"level": "info", "event: "sftp_channel_opened"})
+
         sftp = paramiko.SFTPClient.from_transport(transport)
         sftp.get_channel().settimeout(5.0)
         logger.info(json.dumps({"level": "info", "event": "sftp_channel_opened"}))
