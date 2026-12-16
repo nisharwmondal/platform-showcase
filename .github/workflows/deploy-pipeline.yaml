@@ -89,6 +89,7 @@ jobs:
           echo "MFT Ingest Response: $INGEST_RES"
           if ! echo "$INGEST_RES" | grep -q "ci_batch.csv"; then
             kubectl logs -l app=backend --tail=30
+            kubectl logs deployment/sftp-mft --tail=30
             exit 1
           fi
 
