@@ -180,7 +180,7 @@ def ingest_mft_batch():
 
     except subprocess.CalledProcessError as e:
         logger.error(json.dumps({
-            "level": "error"
+            "level": "error",
             "event":"mft_ingest_failed",
             "error": e.stderr.strip() or repr(e)
             }))
