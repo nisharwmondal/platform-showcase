@@ -1,3 +1,7 @@
+import glob
+import shutil
+import subprocess
+import tempfile
 import json
 import logging
 import os
@@ -107,44 +111,62 @@ def do_work(mb: int = 1):
 @app.post("/api/mft/ingest")
 def ingest_mft_batch():
     REQUEST_COUNT.labels(method="POST", endpoint="/api/mft/ingest").inc()
-    transport = None
-    sftp = None
     conn = None
+    tmp_dir=tempfile.mkdtemp()
     try:
         init_db()
 
-        sock = socket.create_connection((SFTP_HOST, 22), timeout=5)
-        transport = paramiko.Transport(sock)
-        transport.banner_timeout = 5
-        transport.auth_timeout = 5
-        transport.connect(username=SFTP_USER, password=SFTP_PASSWORD)
+        batch_cmd=f"lcd {tmp_dir}\nmget /inbound/*\n"
+        res=subprocess.run(
+                [
+                    "sshpass","-p",SFTP_PASSWORD,
+                    "sftp","-o","StrictHostKeyChecking=no", "-o","ConnectTimeout=5",
+                    "-b","-",f"{SFTP_USER}@{SFTP_HOST}"
+                    ],
+                input=batch_cmd,
+                text=True,
+                capture_output=True,
+                timeout=10,)
 
+        if res.returncode != 0:
+            raise RuntimeError(f"SFTP mget failed: {res.stderr.strip()}")
 
-        chan=transport.open_session(timeout=5)
-        chan.settimeout(5.0)
-        chan.invoke_subsystem("sftp")
-        sftp=paramiko.SFTPClient(chan)
-        logger.info(json.dumps({"level": "info", "event": "sftp_channel_opened"}))
+        downloaded_files=sorted(glob.glob(f"{tmp_dir}/*"))
+        processed=[]
+        conn=get_db_conn()
+
 
 
         files = sftp.listdir("/inbound")
         logger.info(json.dumps({"level": "info", "event": "sftp_listed", "files": files}))
 
-        processed = []
-        conn = get_db_conn()
+        processed=[]
+        conn=get_db_conn()
 
         for fname in files:
-            remote_in = f"/inbound/{fname}"
-            with sftp.open(remote_in, "r") as f:
-                lines = [line.strip() for line in f.readlines() if line.strip()]
+            local_tmp=f"/tmp/{fname}"
+            batch_cmds=(
+                    f"get inbound/{fname}{local_tmp}\n"
+                    f"rename inbound/{fname} processed/{fname}\n"
+                    "bye\n"
+                    )
+            subprocess.run(
+                    [
+                        "sshpass","-p",SFTP_PASS,
+                        "sftp","-o","StrictHostKeyChecking=no","-b","-",f"{SFTP_USER}@{SFTP_HOST}"
+
+                        ],
+                    input=batch_cmds,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                    timeout=14,
+                    )
 
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO mft_settlements (filename, record_count, status) VALUES (%s, %s, %s)",
-                    (fname, len(lines), "PROCESSED"),
-                )
+                        "INSERT INTO mft_settlements (filename, record_count, status) VALUES (%, %s, %s)",(fname, len(lines), "PROCESSED"),)
 
-            sftp.rename(remote_in, f"/processed/{fname}")
             processed.append({"file": fname, "records": len(lines)})
             logger.info(json.dumps({
                 "level": "info",
@@ -156,16 +178,21 @@ def ingest_mft_batch():
         conn.commit()
         return {"version": APP_VERSION, "processed_batches": processed}
 
+    except subprocess.CalledProcessError as e:
+        logger.error(json.dumps({
+            "level": "error"
+            "event":"mft_ingest_failed",
+            "error": e.stderr.strip() or repr(e)
+            }))
+        raise HTTPException(status_code=500,detail=e.stderr.strip() or repr(e))
     except Exception as e:
-        logger.error(json.dumps({"level": "error", "event": "mft_ingest_failed", "error": str(e)}))
-        raise HTTPException(status_code=500, detail=f"MFT Ingest Error: {str(e)}")
-    finally:
-        if conn:
-            conn.close()
-        if sftp:
-            sftp.close()
-        if transport:
-            transport.close()
+        logger.error(json.dumps({
+            "level": "error",
+            "event": "mft_ingest_failed",
+            "error": repr(e)
+            }))
+        raise HTTPException(status_code=500, detail=repr(e))
+
 
 
 @app.get("/metrics")
