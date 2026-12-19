@@ -150,18 +150,26 @@ def ingest_mft_batch():
                     f"rename inbound/{fname} processed/{fname}\n"
                     "bye\n"
                     )
-            subprocess.run(
-                    [
-                        "sshpass","-p",SFTP_PASS,
-                        "sftp","-o","StrictHostKeyChecking=no","-b","-",f"{SFTP_USER}@{SFTP_HOST}"
+            sftp_env = os.environ.copy()
+            sftp_env["SSHPASS"] = SFTP_PASS  # Ensure SFTP_PASS is non-empty!
 
-                        ],
-                    input=batch_cmds,
-                    text=True,
-                    capture_output=True,
-                    check=True,
-                    timeout=14,
-                    )
+            subprocess.run(
+                [
+                     "sshpass", "-e",
+                     "sftp",
+                     "-o", "StrictHostKeyChecking=no",
+                     "-o", "UserKnownHostsFile=/dev/null",
+                     "-o", "BatchMode=no",
+                     "-b", "-",
+                     f"{SFTP_USER}@{SFTP_HOST}",
+                ],
+                input="mget inbound/* /tmp/\nbye\n",
+                env=sftp_env,
+                text=True,
+                capture_output=True,
+                check=True,
+                timeout=15,
+             )
 
             with conn.cursor() as cur:
                 cur.execute(
