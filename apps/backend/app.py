@@ -1,15 +1,13 @@
 import glob
-import shutil
-import subprocess
-import tempfile
 import json
 import logging
 import os
-import socket
+import shutil
+import subprocess
+import tempfile
 import time
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
-import paramiko
 from prometheus_client import Counter, Histogram, generate_latest
 import psycopg2
 import redis
@@ -70,6 +68,31 @@ def init_db():
         conn.close()
 
 
+def run_sftp_batch(batch_commands: str) -> str:
+    sftp_env = os.environ.copy()
+    sftp_env["SSHPASS"] = SFTP_PASSWORD
+    res = subprocess.run(
+        [
+            "sshpass", "-e",
+            "sftp",
+            "-b", "-",
+            "-o", "BatchMode=no",
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "ConnectTimeout=5",
+            f"{SFTP_USER}@{SFTP_HOST}",
+        ],
+        input=batch_commands,
+        env=sftp_env,
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"SFTP batch failed (rc={res.returncode}): {res.stderr.strip()}")
+    return res.stdout
+
+
 @app.get("/api/health")
 def health():
     purge_expired()
@@ -112,69 +135,31 @@ def do_work(mb: int = 1):
 def ingest_mft_batch():
     REQUEST_COUNT.labels(method="POST", endpoint="/api/mft/ingest").inc()
     conn = None
-    tmp_dir=tempfile.mkdtemp()
+    tmp_dir = tempfile.mkdtemp()
     try:
         init_db()
 
-        batch_cmd=f"lcd {tmp_dir}\nmget /inbound/*\n"
-        res=subprocess.run(
-                [
-                    "sshpass","-p",SFTP_PASSWORD,
-                    "sftp","-o","StrictHostKeyChecking=no", "-o","ConnectTimeout=5",
-                    "-b","-",f"{SFTP_USER}@{SFTP_HOST}"
-                    ],
-                input=batch_cmd,
-                text=True,
-                capture_output=True,
-                timeout=10,)
+        # 1. Download all files from inbound/ into local tmp_dir
+        run_sftp_batch(f"lcd {tmp_dir}\nmget inbound/*\nbye\n")
 
-        if res.returncode != 0:
-            raise RuntimeError(f"SFTP mget failed: {res.stderr.strip()}")
+        downloaded_files = sorted(f for f in glob.glob(f"{tmp_dir}/*") if os.path.isfile(f))
+        processed = []
+        move_commands = []
+        conn = get_db_conn()
 
-        downloaded_files=sorted(glob.glob(f"{tmp_dir}/*"))
-        processed=[]
-        conn=get_db_conn()
-
-
-
-        files = sftp.listdir("/inbound")
-        logger.info(json.dumps({"level": "info", "event": "sftp_listed", "files": files}))
-
-        processed=[]
-        conn=get_db_conn()
-
-        for fname in files:
-            local_tmp=f"/tmp/{fname}"
-            batch_cmds=(
-                    f"get inbound/{fname}{local_tmp}\n"
-                    f"rename inbound/{fname} processed/{fname}\n"
-                    "bye\n"
-                    )
-            sftp_env = os.environ.copy()
-            sftp_env["SSHPASS"] = SFTP_PASS  # Ensure SFTP_PASS is non-empty!
-
-            subprocess.run(
-                [
-                     "sshpass", "-e",
-                     "sftp",
-                     "-o", "StrictHostKeyChecking=no",
-                     "-o", "UserKnownHostsFile=/dev/null",
-                     "-o", "BatchMode=yes",
-                     "-b", "-",
-                     f"{SFTP_USER}@{SFTP_HOST}",
-                ],
-                input="mget inbound/* /tmp/\nbye\n",
-                env=sftp_env,
-                text=True,
-                capture_output=True,
-                check=True,
-                timeout=15,
-             )
+        # 2. Parse downloaded files and record in PostgreSQL
+        for filepath in downloaded_files:
+            fname = os.path.basename(filepath)
+            with open(filepath, "r", encoding="utf-8") as f:
+                lines = [line.strip() for line in f if line.strip()]
 
             with conn.cursor() as cur:
                 cur.execute(
-                        "INSERT INTO mft_settlements (filename, record_count, status) VALUES (%, %s, %s)",(fname, len(lines), "PROCESSED"),)
+                    "INSERT INTO mft_settlements (filename, record_count, status) VALUES (%s, %s, %s)",
+                    (fname, len(lines), "PROCESSED"),
+                )
 
+            move_commands.append(f"rename inbound/{fname} processed/{fname}")
             processed.append({"file": fname, "records": len(lines)})
             logger.info(json.dumps({
                 "level": "info",
@@ -184,26 +169,30 @@ def ingest_mft_batch():
             }))
 
         conn.commit()
+
+        # 3. Archive processed files on the SFTP server
+        if move_commands:
+            run_sftp_batch("\n".join(move_commands) + "\nbye\n")
+
         return {"version": APP_VERSION, "processed_batches": processed}
 
-    except subprocess.CalledProcessError as e:
-        logger.error(json.dumps({
-            "level": "error",
-            "event":"mft_ingest_failed",
-            "error": e.stderr.strip() or repr(e)
-            }))
-        raise HTTPException(status_code=500,detail=e.stderr.strip() or repr(e))
     except Exception as e:
+        if conn:
+            conn.rollback()
         logger.error(json.dumps({
             "level": "error",
             "event": "mft_ingest_failed",
-            "error": repr(e)
-            }))
+            "error": repr(e),
+        }))
         raise HTTPException(status_code=500, detail=repr(e))
-
+    finally:
+        if conn:
+            conn.close()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 @app.get("/metrics")
 def metrics():
     purge_expired()
     return PlainTextResponse(generate_latest())
+
