@@ -159,7 +159,7 @@ def ingest_mft_batch():
                      "sftp",
                      "-o", "StrictHostKeyChecking=no",
                      "-o", "UserKnownHostsFile=/dev/null",
-                     "-o", "BatchMode=no",
+                     "-o", "BatchMode=yes",
                      "-b", "-",
                      f"{SFTP_USER}@{SFTP_HOST}",
                 ],
