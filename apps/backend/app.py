@@ -69,14 +69,20 @@ def init_db():
 
 
 def run_sftp_batch(batch_commands: str) -> str:
+    askpass_script = "/tmp/sftp_askpass.sh"
+    with open(askpass_script, "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\nprintf "%s\\n" "$SFTP_PASSWORD"\n')
+    os.chmod(askpass_script, 0o700)
+
     sftp_env = os.environ.copy()
-    sftp_env["SSHPASS"] = SFTP_PASSWORD
+    sftp_env["SFTP_PASSWORD"] = SFTP_PASSWORD
+    sftp_env["SSH_ASKPASS"] = askpass_script
+    sftp_env["SSH_ASKPASS_REQUIRE"] = "force"
+    sftp_env["DISPLAY"] = "none:0"
+
     res = subprocess.run(
         [
-            "sshpass", "-e",
             "sftp",
-            "-b", "-",
-            "-o", "BatchMode=no",
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "ConnectTimeout=5",
@@ -91,7 +97,6 @@ def run_sftp_batch(batch_commands: str) -> str:
     if res.returncode != 0:
         raise RuntimeError(f"SFTP batch failed (rc={res.returncode}): {res.stderr.strip()}")
     return res.stdout
-
 
 @app.get("/api/health")
 def health():
