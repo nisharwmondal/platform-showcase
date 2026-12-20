@@ -73,14 +73,14 @@ def run_sftp_curl(url_path: str, extra_args: list[str] | None = None) -> str:
         "-sS",
         "-k",
         "--connect-timeout", "5",
-        "--max-time", "10",
+        "--max-time", "30",
         "-u", f"{SFTP_USER}:{SFTP_PASSWORD}",
     ]
     if extra_args:
         cmd.extend(extra_args)
     cmd.append(f"sftp://{SFTP_HOST}{url_path}")
 
-    res = subprocess.run(cmd, text=True, capture_output=True, timeout=12)
+    res = subprocess.run(cmd, text=True, capture_output=True, timeout=35)
     if res.returncode != 0:
         raise RuntimeError(f"SFTP curl failed (rc={res.returncode}): {res.stderr.strip()}")
     return res.stdout
