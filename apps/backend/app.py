@@ -67,43 +67,24 @@ def init_db():
     finally:
         conn.close()
 
+def run_sftp_curl(url_path: str, extra_args: list[str] | None = None) -> str:
+    cmd = [
+        "curl",
+        "-sS",
+        "-k",
+        "--connect-timeout", "5",
+        "--max-time", "10",
+        "-u", f"{SFTP_USER}:{SFTP_PASSWORD}",
+    ]
+    if extra_args:
+        cmd.extend(extra_args)
+    cmd.append(f"sftp://{SFTP_HOST}{url_path}")
 
-def run_sftp_batch(batch_commands: str) -> str:
-    ssh_wrapper = "/tmp/sftp_ssh_wrapper.sh"
-    with open(ssh_wrapper, "w", encoding="utf-8") as f:
-        f.write(
-            '#!/bin/sh\n'
-            'args=""\n'
-            'for a in "$@"; do\n'
-            '  [ "$a" = "-oBatchMode=yes" ] && continue\n'
-            '  args="$args \\"$a\\""\n'
-            'done\n'
-            'eval exec sshpass -e ssh -oBatchMode=no $args\n'
-        )
-    os.chmod(ssh_wrapper, 0o700)
-
-    sftp_env = os.environ.copy()
-    sftp_env["SSHPASS"] = SFTP_PASSWORD
-
-    res = subprocess.run(
-        [
-            "sftp",
-            "-S", ssh_wrapper,
-            "-b", "-",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
-            "-o", "ConnectTimeout=5",
-            f"{SFTP_USER}@{SFTP_HOST}",
-        ],
-        input=batch_commands,
-        env=sftp_env,
-        text=True,
-        capture_output=True,
-        timeout=15,
-    )
+    res = subprocess.run(cmd, text=True, capture_output=True, timeout=12)
     if res.returncode != 0:
-        raise RuntimeError(f"SFTP batch failed (rc={res.returncode}): {res.stderr.strip()}")
+        raise RuntimeError(f"SFTP curl failed (rc={res.returncode}): {res.stderr.strip()}")
     return res.stdout
+
 
 @app.get("/api/health")
 def health():
