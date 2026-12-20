@@ -69,20 +69,27 @@ def init_db():
 
 
 def run_sftp_batch(batch_commands: str) -> str:
-    askpass_script = "/tmp/sftp_askpass.sh"
-    with open(askpass_script, "w", encoding="utf-8") as f:
-        f.write('#!/bin/sh\nprintf "%s\\n" "$SFTP_PASSWORD"\n')
-    os.chmod(askpass_script, 0o700)
+    ssh_wrapper = "/tmp/sftp_ssh_wrapper.sh"
+    with open(ssh_wrapper, "w", encoding="utf-8") as f:
+        f.write(
+            '#!/bin/sh\n'
+            'args=""\n'
+            'for a in "$@"; do\n'
+            '  [ "$a" = "-oBatchMode=yes" ] && continue\n'
+            '  args="$args \\"$a\\""\n'
+            'done\n'
+            'eval exec sshpass -e ssh -oBatchMode=no $args\n'
+        )
+    os.chmod(ssh_wrapper, 0o700)
 
     sftp_env = os.environ.copy()
-    sftp_env["SFTP_PASSWORD"] = SFTP_PASSWORD
-    sftp_env["SSH_ASKPASS"] = askpass_script
-    sftp_env["SSH_ASKPASS_REQUIRE"] = "force"
-    sftp_env["DISPLAY"] = "none:0"
+    sftp_env["SSHPASS"] = SFTP_PASSWORD
 
     res = subprocess.run(
         [
             "sftp",
+            "-S", ssh_wrapper,
+            "-b", "-",
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "ConnectTimeout=5",
@@ -145,7 +152,11 @@ def ingest_mft_batch():
         init_db()
 
         # 1. Download all files from inbound/ into local tmp_dir
-        run_sftp_batch(f"lcd {tmp_dir}\nmget inbound/*\nbye\n")
+        try:
+            run_sftp_batch(f"lcd {tmp_dir}\nmget inbound/*\nbye\n")
+        except RuntimeError as e:
+            if "not found" not in str(e).lower():
+                raise
 
         downloaded_files = sorted(f for f in glob.glob(f"{tmp_dir}/*") if os.path.isfile(f))
         processed = []
