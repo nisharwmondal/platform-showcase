@@ -132,22 +132,22 @@ def ingest_mft_batch():
     try:
         init_db()
 
-        # 1. Download all files from inbound/ into local tmp_dir
-        try:
-            run_sftp_batch(f"lcd {tmp_dir}\nmget inbound/*\nbye\n")
-        except RuntimeError as e:
-            if "not found" not in str(e).lower():
-                raise
+        # 1. List filenames in /inbound/
+        raw_listing = run_sftp_curl("/inbound/", ["-l"])
+        files = sorted(
+            f.strip() for f in raw_listing.splitlines()
+            if f.strip() and f.strip() not in (".", "..")
+        )
 
-        downloaded_files = sorted(f for f in glob.glob(f"{tmp_dir}/*") if os.path.isfile(f))
         processed = []
-        move_commands = []
         conn = get_db_conn()
 
-        # 2. Parse downloaded files and record in PostgreSQL
-        for filepath in downloaded_files:
-            fname = os.path.basename(filepath)
-            with open(filepath, "r", encoding="utf-8") as f:
+        # 2. Download each file, record in PostgreSQL, and move to /processed/
+        for fname in files:
+            local_path = os.path.join(tmp_dir, fname)
+            run_sftp_curl(f"/inbound/{fname}", ["-o", local_path])
+
+            with open(local_path, "r", encoding="utf-8") as f:
                 lines = [line.strip() for line in f if line.strip()]
 
             with conn.cursor() as cur:
@@ -156,7 +156,9 @@ def ingest_mft_batch():
                     (fname, len(lines), "PROCESSED"),
                 )
 
-            move_commands.append(f"rename inbound/{fname} processed/{fname}")
+            # Move /inbound/<fname> -> /processed/<fname>
+            run_sftp_curl("/", ["-Q", f"-rename /inbound/{fname} /processed/{fname}"])
+
             processed.append({"file": fname, "records": len(lines)})
             logger.info(json.dumps({
                 "level": "info",
@@ -166,11 +168,6 @@ def ingest_mft_batch():
             }))
 
         conn.commit()
-
-        # 3. Archive processed files on the SFTP server
-        if move_commands:
-            run_sftp_batch("\n".join(move_commands) + "\nbye\n")
-
         return {"version": APP_VERSION, "processed_batches": processed}
 
     except Exception as e:
