@@ -54,9 +54,14 @@ spec:
         app: sftp-mft
     spec:
       containers:
-      - name: sftp
-        image: atmoz/sftp:alpine
-        args: ["mftuser:mftpass2026:::inbound,processed,error"]
+      - name: sftp-mft
+        image: atmoz/sftp:latest
+        command: ["/bin/sh", "-c"]
+        args:
+          - "ulimit -n 1024 && exec /entrypoint"
+        env:
+          - name: SFTP_USERS
+            value: "mftuser:mftpass2026:1001"
         ports:
         - containerPort: 22
 ---
