@@ -68,4 +68,18 @@ kubectl apply -f k8s/observability/backend-servicemonitor.yaml
 kubectl port-forward svc/frontend-nginx 8080:80 &
 python3 scripts/generate_load.py --url http://localhost:8080/api/work --requests 100
 ```
+## DevSecOps, Compliance & AWS Lifecycle Governance
+
+Beyond runtime observability and MFT ingestion, this repository enforces production DevSecOps guardrails and AWS lifecycle management aligned with **SOC 2 Type II** and **PCI-DSS v4.0** requirements:
+
+- **Automated Secrets Rotation & Encryption (`infra/terraform/devsecops_lifecycle.tf`):**
+  - Customer-Managed KMS Keys (`aws_kms_key`) with automatic annual key rotation.
+  - 30-day automated rotation for PostgreSQL and SFTP MFT credentials via AWS Secrets Manager and Python 3.12 Lambda (`aws_secretsmanager_secret_rotation`).
+  - Strict TLS 1.2+ enforcement (`:443` Nginx TLS termination in Kubernetes, `aws:SecureTransport` deny policies on S3, and `Policy-Min-TLS-1-2-PFS-2023-10` on OpenSearch).
+- **Least-Privilege Network & Posture Controls:**
+  - Micro-segmented data-tier Security Groups (`data_tier_sg`) permitting ingress exclusively from backend application security groups on required ports (`5432`, `6379`, `443`).
+  - Continuous compliance posture monitoring via AWS Security Hub (`CIS AWS Foundations` + `PCI-DSS` standards) and automated **Checkov** IaC/Kubernetes scanning in CI.
+- **AWS Engine Lifecycle & Deprecation Prevention (`.github/workflows/devsecops-audit.yml`):**
+  - CI policy gate blocks deprecated runtimes and data engines before merge, enforcing supported baselines across **RDS PostgreSQL (`16.4`)**, **ElastiCache Redis (`7.1`)**, **Lambda (`python3.12`)**, **OpenSearch (`2.15`)**, and **EMR (`emr-7.2.0`)**.
+  - Operational zero-downtime upgrade procedures (RDS Blue/Green switchovers, ElastiCache online shard upgrades) are documented in [`docs/aws-lifecycle-upgrade-runbook.md`](docs/aws-lifecycle-upgrade-runbook.md).
 

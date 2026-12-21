@@ -1,0 +1,62 @@
+name: DevSecOps Compliance & Lifecycle Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  terraform-and-devsecops-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform Format & Validate
+        working-directory: infra/terraform
+        run: |
+          terraform init -backend=false
+          terraform fmt -check -recursive
+          terraform validate
+
+      - name: Run Checkov IaC & Kubernetes Security Scan (SOC2 / PCI-DSS)
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: terraform,kubernetes
+          soft_fail: true
+
+      - name: Check AWS Engine & Runtime Deprecation Policy
+        run: |
+          python3 - <<'EOF'
+          import pathlib, sys
+
+          banned_versions = {
+              "python3.8": "Lambda Python 3.8 is EOL — upgrade to python3.12+",
+              "python3.9": "Lambda Python 3.9 approaching EOL — upgrade to python3.12+",
+              "postgres:11": "PostgreSQL 11 is EOL — upgrade to 15/16+",
+              "postgres:12": "PostgreSQL 12 is EOL — upgrade to 15/16+",
+              "Elasticsearch_7": "Legacy Elasticsearch 7.x — migrate to OpenSearch 2.15+",
+              "emr-6.": "Legacy EMR 6.x — upgrade to emr-7.2.0+",
+          }
+
+          violations = []
+          for path in pathlib.Path(".").rglob("*"):
+              if path.suffix in {".tf", ".yaml", ".yml"} and ".git" not in path.parts:
+                  content = path.read_text(errors="ignore")
+                  for pattern, msg in banned_versions.items():
+                      if pattern in content:
+                          violations.append(f"{path}: {msg}")
+
+          if violations:
+              print("AWS Deprecation Policy Violations Found:")
+              for v in violations:
+                  print(" -", v)
+              sys.exit(1)
+          print("All AWS runtimes and data engines comply with lifecycle policy.")
+          EOF
+
