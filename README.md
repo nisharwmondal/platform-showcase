@@ -83,3 +83,12 @@ Beyond runtime observability and MFT ingestion, this repository enforces product
   - CI policy gate blocks deprecated runtimes and data engines before merge, enforcing supported baselines across **RDS PostgreSQL (`16.4`)**, **ElastiCache Redis (`7.1`)**, **Lambda (`python3.12`)**, **OpenSearch (`2.15`)**, and **EMR (`emr-7.2.0`)**.
   - Operational zero-downtime upgrade procedures (RDS Blue/Green switchovers, ElastiCache online shard upgrades) are documented in [`docs/aws-lifecycle-upgrade-runbook.md`](docs/aws-lifecycle-upgrade-runbook.md).
 
+
+## Agile Scrum & Engineering Workflow
+
+Platform features, DevSecOps controls, and AWS lifecycle upgrades in this repository follow an iterative **Agile Scrum** workflow:
+
+- **Backlog & Definition of Done:** Standardized [User Story](.github/ISSUE_TEMPLATE/user_story.md) and [Pull Request](.github/PULL_REQUEST_TEMPLATE.md) templates enforce acceptance criteria across IaC validation, Checkov security scans, Prometheus instrumentation, and runbook updates before merge.
+- **Incremental Sprint Delivery:** Work is organized into 2-week sprints progressing from core Kubernetes autoscaling (`Sprint 1–2`) to TLS-hardened MFT persistence (`Sprint 3`) and SOC2/PCI compliance + AWS engine lifecycle gates (`Sprint 4`), detailed in [`docs/agile-scrum-delivery.md`](docs/agile-scrum-delivery.md).
+- **Blameless Retrospectives -> CI Guardrails:** Every infrastructure failure debugged during sprint execution is captured as a root-cause analysis in [`docs/troubleshooting-rca.md`](docs/troubleshooting-rca.md) and codified into automated CI checks so regressions cannot recur.
+
