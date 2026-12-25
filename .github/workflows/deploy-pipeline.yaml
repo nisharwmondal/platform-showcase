@@ -102,7 +102,7 @@ jobs:
           sleep 3
 
           for i in $(seq 1 30); do
-            curl -sk "https://localhost:8443/api/work?mb=2" >/dev/null &
+            curl -sk --max-time 5 "https://localhost:8443/api/work?mb=2" >/dev/null &
           done
           wait
 
