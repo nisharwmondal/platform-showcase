@@ -96,8 +96,9 @@ jobs:
 
       - name: Verify HPA Memory Autoscaling Under Load
         run: |
-          kubectl port-forward svc/frontend-nginx 8443:443 &
+          kubectl port-forward svc/frontend-nginx 8443:443 >/dev/null 2>&1 &
           PF_PID=$!
+          trap "kill -9 $PF_PID 2>/dev/null || true" EXIT
           sleep 3
 
           for i in $(seq 1 30); do
