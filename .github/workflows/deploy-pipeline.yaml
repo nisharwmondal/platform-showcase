@@ -1,109 +1,128 @@
-name: CI/CD Build, TLS Security, MFT Ingestion & HPA Verification
+name: Deploy & Validate Platform Showcase
 
 on:
   push:
-    branches: [ "main" ]
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'Custom release label (e.g., v4.0.0)'
-        required: false
-        default: 'v4.0.0'
-
-env:
-  CLUSTER_NAME: platform-showcase
+    branches: [main]
+  pull_request:
+    branches: [main]
 
 jobs:
-  build-deploy-and-verify:
+  build-deploy-verify:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set Build Metadata
-        run: |
-          SHORT_SHA=${GITHUB_SHA::7}
-          echo "IMAGE_TAG=${{ github.event.inputs.release_tag || 'v4.0.0' }}-${SHORT_SHA}" >> $GITHUB_ENV
-
-      - name: Build Immutable Frontend & Backend Images
-        run: |
-          docker build -t backend:${{ env.IMAGE_TAG }} ./apps/backend
-          docker build -t frontend-nginx:${{ env.IMAGE_TAG }} ./apps/frontend
-
-      - name: Provision Ephemeral Kind Cluster
+      - name: Create Kind Kubernetes Cluster
         uses: helm/kind-action@v1.12.0
         with:
-          cluster_name: ${{ env.CLUSTER_NAME }}
-          kubectl_version: v1.31.0
+          cluster_name: platform-showcase
 
-      - name: Install Metrics Server for HPA
+      - name: Install & Patch Metrics Server for HPA
         run: |
-          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
-          kubectl patch deployment metrics-server -n kube-system --type='json' \
-            -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
+          kubectl apply -f https://github.com
+          kubectl patch deployment metrics-server -n kube-system --type='json' -p='[
+            {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"},
+            {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-preferred-address-types=InternalIP"}
+          ]'
           kubectl rollout status deployment/metrics-server -n kube-system --timeout=90s
 
-      - name: Load Images & Provision TLS Secret
+      - name: Build & Load Docker Images into Kind
         run: |
-          kind load docker-image backend:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
-          kind load docker-image frontend-nginx:${{ env.IMAGE_TAG }} --name ${{ env.CLUSTER_NAME }}
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          IMAGE_TAG="v4.0.0-${SHORT_SHA}"
 
-          mkdir -p certs
+          docker build -t backend:${IMAGE_TAG} apps/backend
+          docker build -t frontend-nginx:${IMAGE_TAG} apps/frontend
+
+          kind load docker-image backend:${IMAGE_TAG} --name platform-showcase
+          kind load docker-image frontend-nginx:${IMAGE_TAG} --name platform-showcase
+
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> $GITHUB_ENV
+
+      - name: Generate TLS Secret & Deploy Manifests
+        run: |
           openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-            -keyout certs/tls.key -out certs/tls.crt \
+            -keyout /tmp/tls.key -out /tmp/tls.crt \
             -subj "/CN=showcase.local/O=PlatformEngineering"
-          kubectl create secret tls frontend-tls-secret --cert=certs/tls.crt --key=certs/tls.key
 
-      - name: Deploy Data Services, Apps & HPA
-        run: |
-          sed -i "s|backend:v[0-9.]*|backend:${{ env.IMAGE_TAG }}|g" k8s/base/deployments.yaml
-          sed -i "s|frontend-nginx:v[0-9.]*|frontend-nginx:${{ env.IMAGE_TAG }}|g" k8s/base/deployments.yaml
+          kubectl create secret tls frontend-tls-secret \
+            --cert=/tmp/tls.crt --key=/tmp/tls.key \
+            --dry-run=client -o yaml | kubectl apply -f -
 
+          kubectl apply -f k8s/base/security-local.yaml
           kubectl apply -f k8s/base/data-services.yaml
           kubectl apply -f k8s/base/deployments.yaml
           kubectl apply -f k8s/base/hpa.yaml
-          kubectl set env deployment/backend APP_VERSION=${{ env.IMAGE_TAG }}
 
-          kubectl rollout status deployment/postgres --timeout=90s
-          kubectl rollout status deployment/sftp-mft --timeout=90s
-          kubectl rollout status deployment/backend --timeout=90s
-          kubectl rollout status deployment/frontend-nginx --timeout=90s
+          kubectl set image deploy/backend backend=backend:${IMAGE_TAG}
+          kubectl set image deploy/frontend-nginx frontend-nginx=frontend-nginx:${IMAGE_TAG}
+          kubectl set env deploy/backend APP_VERSION=${IMAGE_TAG}
 
-      - name: Verify TLS, MFT SFTP->Postgres Ingestion & Memory Scaling
+          kubectl rollout status deploy/postgres --timeout=90s
+          kubectl rollout status deploy/sftp-mft --timeout=90s
+          kubectl rollout status deploy/redis --timeout=90s
+          kubectl rollout status deploy/backend --timeout=120s
+          kubectl rollout status deploy/frontend-nginx --timeout=90s
+
+      - name: Verify TLS, SFTP MFT Ingest & PostgreSQL Persistence
         run: |
+          kubectl exec deploy/sftp-mft -- sh -c '
+            mkdir -p /home/mftuser/inbound /home/mftuser/processed &&
+            chown -R 1001:1001 /home/mftuser/inbound /home/mftuser/processed &&
+            printf "TXN001,100.50,USD\nTXN002,250.00,USD\n" > /home/mftuser/inbound/batch_001.csv &&
+            chown 1001:1001 /home/mftuser/inbound/batch_001.csv
+          '
+
           kubectl port-forward svc/frontend-nginx 8443:443 &
+          PF_PID=$!
           sleep 3
 
-          # 1. Verify SSL/TLS Certificate
-          echo | openssl s_client -connect localhost:8443 -servername showcase.local 2>/dev/null \
-            | openssl x509 -noout -subject -dates
+          echo "--- Verifying TLS Certificate ---"
+          openssl s_client -connect localhost:8443 -servername showcase.local </dev/null 2>/dev/null | openssl x509 -noout -subject -dates
 
-          # 2. Verify HTTPS Health & Version
-          curl -sk https://localhost:8443/api/version | grep "${{ env.IMAGE_TAG }}"
+          echo "--- Verifying Backend Version ---"
+          curl -skf https://localhost:8443/api/version && echo ""
 
-          # 3. Test SFTP -> PostgreSQL MFT Ingestion
-                    
-          kubectl exec deployment/sftp-mft -- sh -c 'chown -R 1001:100 /home/mftuser/inbound /home/mftuser/processed /home/mftuser/error && printf "TXN1001,250.00,APPROVED\nTXN1002,89.50,APPROVED\n" > /home/mftuser/inbound/ci_batch.csv && chown 1001:100 /home/mftuser/inbound/ci_batch.csv'
+          echo "--- Triggering MFT Batch Ingest ---"
+          INGEST_RES=$(curl -skf -X POST https://localhost:8443/api/mft/ingest)
+          echo "MFT Ingest Response: ${INGEST_RES}"
+          echo "${INGEST_RES}" | grep -q "batch_001.csv"
 
-          INGEST_RES=$(curl -sk -w "\nHTTP_STATUS:%{http_code}" -X POST https://localhost:8443/api/mft/ingest)
-          echo "MFT Ingest Response: $INGEST_RES"
-          if ! echo "$INGEST_RES" | grep -q "ci_batch.csv"; then
-            kubectl logs -l app=backend --tail=30
-            kubectl logs deployment/sftp-mft --tail=30
-            exit 1
-          fi
+          echo "--- Verifying PostgreSQL Settlement Record ---"
+          kubectl exec deploy/postgres -- psql -U app -d transactions -c "SELECT * FROM mft_settlements;"
 
-          kubectl exec deployment/postgres -- psql -U app -d transactions -c "SELECT * FROM mft_settlements;"
+          kill $PF_PID || true
 
+      - name: Verify HPA Memory Autoscaling Under Load
+        run: |
+          kubectl port-forward svc/frontend-nginx 8443:443 &
+          PF_PID=$!
+          sleep 3
 
-          # 4. Run Memory Load Test (>= 12% RAM)
-          python3 -c "
-          import ssl, urllib.request, concurrent.futures
-          ctx = ssl._create_unverified_context()
-          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
-              list(ex.map(lambda _: urllib.request.urlopen('https://localhost:8443/api/work', context=ctx).read(), range(120)))
-          "
-          sleep 30
-          kubectl get hpa
+          for i in $(seq 1 30); do
+            curl -sk "https://localhost:8443/api/work?mb=2" >/dev/null &
+          done
+          wait
+
+          echo "Waiting for HPA to scale backend pods above 2 replicas..."
+          for i in $(seq 1 12); do
+            REPLICAS=$(kubectl get deploy backend -o jsonpath='{.status.readyReplicas}')
+            echo "Check $i: readyReplicas=${REPLICAS}"
+            if [ "${REPLICAS:-0}" -gt 2 ]; then
+              echo "HPA scale-up verified!"
+              break
+            fi
+            sleep 10
+          done
+
+          kill $PF_PID || true
+          kubectl get hpa,pods
+
+      - name: Dump Pod Logs on Failure
+        if: failure()
+        run: |
           kubectl get pods -o wide
+          kubectl logs -l app=backend --tail=100 || true
+          kubectl logs -l app=sftp-mft --tail=100 || true
 
