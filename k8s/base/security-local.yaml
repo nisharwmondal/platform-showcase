@@ -52,4 +52,16 @@ spec:
   selector:
     matchLabels:
       app: backend
-
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backend-db-sftp-secret
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "securepass2026"
+  SFTP_PASSWORD: "mftpass2026"
+  REDIS_PASSWORD: "redissecurepass2026"
+  MASTER_KEK_VERSION: "kek-v1"
+  # 32-byte (256 - bit) base64 Master Key Encryption Key (KEK)
+  MASTER_KEK: "jL2nC0TREnpkIdxTMIHam/jkMI4IvAKIGBFtc85UzbI="

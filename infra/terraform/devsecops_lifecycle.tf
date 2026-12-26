@@ -185,3 +185,42 @@ resource "aws_lambda_function" "secret_rotator" {
   timeout          = 30
 }
 
+# Master Key Encryption Key (KEK) - Root of Trust
+
+resource "aws_kms_key" "master_kek" {
+  description = "Master KEK wrapping domain Data Encryption Keys (DEKs)"
+  deletion_window_in_Days = 30
+  enable_key_rotation = true
+}
+
+resource "aws_kms_alias" "master_kek_alias" {
+  name = "alias/platform-master-kek"
+  target_key_id = aws_kms_key.master_kek.key_id
+}
+
+# Domain Key 1 : Database & MFT Settlement Encryption Key
+resource "aws_kms_key" "settlement_data_key" {
+  description = "DEK/CMK for RDS PostgreSQL and S3 Settlement Archives"
+  deletion_window_in_days = 30
+  enable_key_rotation = true
+}
+
+resource "aws_kms_alias" "settlement_data_key_alias" {
+  name = "alias/platform-settlement-dek"
+  target_key_id=aws_kms_key.settlement_data_key.key_id
+}
+
+# Domain Key 2: Secrets and Transit Encryption Key
+resource "aws_kms_key" "secrets_transit_key" {
+  description = "CMK for Secrets Manager, ElastiCache Redis, OpenSearch and EMR"
+  deletion_window_in_days = 30
+  enable_key_rotation = true
+}
+
+resource "aws_kms_alias" "secrets_transit_key_alias" {
+  name = "alias/platform-secrets-transit-key"
+  target_key_id = aws_kms_key.secrets_transit_key.key_id
+}
+
+
+

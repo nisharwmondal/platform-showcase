@@ -11,11 +11,18 @@ from fastapi.responses import PlainTextResponse
 from prometheus_client import Counter, Histogram, generate_latest
 import psycopg2
 import redis
+from pydantic import BaseModel
+from crypto_kms import EnvelopeKMS
+
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("backend")
 
 app = FastAPI()
+kms=EnvelopeKMS()
+class CryptoRequest(BaseModel):
+    payload: str
+    context: str = "api-payload"
 
 REDIS_HOST = os.getenv("REDIS_HOST", "redis")
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres")
@@ -60,9 +67,13 @@ def init_db():
                     filename VARCHAR(128),
                     record_count INT,
                     status VARCHAR(32),
+                    kek_version VARCHAR(32),
+                    encrypted_payload TEXT,
                     processed_at TIMESTAMP DEFAULT NOW()
                 );
             """)
+            cur.execute("ALTER TABLE mft_settlements ADD COLUMN IF NOT EXISTS kek_version VARCHAR(32);")
+            cur.execute("ALTER TABLE mft_settlements ADD COLUMN IF NOT EXISTS encrypted_payload TEXT;")
         conn.commit()
     finally:
         conn.close()
@@ -148,7 +159,10 @@ def ingest_mft_batch():
             run_sftp_curl(f"/inbound/{fname}", ["-o", local_path])
 
             with open(local_path, "r", encoding="utf-8") as f:
+                raw_content=f.read()
                 lines = [line.strip() for line in f if line.strip()]
+            # Encrypt full settlement batch with per-file DEK wrapped by Master KEK
+            encrypted_envelope = kms.encrypt_payload(raw_content, context_aad=f"mft:{fname}")
 
             with conn.cursor() as cur:
                 cur.execute(
@@ -156,10 +170,18 @@ def ingest_mft_batch():
                     (fname, len(lines), "PROCESSED"),
                 )
 
-            # Move /inbound/<fname> -> /processed/<fname>
-            run_sftp_curl("/", ["-Q", f"-rename /inbound/{fname} /processed/{fname}"])
+            # Write encrypted envelope to /processed/<fname>.enc and remove plaintext from /inbound/
+            enc_local_path = f"{local_path}.enc"
+            with open(enc_local_path, "w", encoding="utf-8") as ef:
+                ef.write(encrypted_envelope)
+            run_sftp_curl(f"/processed/{fname}.enc", ["-T", enc_local_path])
+            run_sftp_curl("/", ["-Q", f"-rm /inbound/{fname}"])
 
-            processed.append({"file": fname, "records": len(lines)})
+            processed.append({"file": fname, 
+                              "records": len(lines),
+                              "kek_version": kms.kek_version,
+                              "encrypted": True,
+                              })
             logger.info(json.dumps({
                 "level": "info",
                 "event": "mft_file_processed",
@@ -190,3 +212,38 @@ def metrics():
     purge_expired()
     return PlainTextResponse(generate_latest())
 
+@app.post("/api/crypto/encrypt")
+def encrypt_item(req: CryptoRequest):
+    envelope=kms.encrypt_payload(req.payload, context_aad=req.context)
+    return {"kek_version": kms.kek_version, "envelope": json.loads(envelope)}
+
+@app.post("/api/cryto/decrypt")
+def decrypt_item(req: CryptoRequest):
+    try:
+        plaintext = kms.decrypt_payload(req.payload, context_aad = req.context)
+        return {"plaintext": plaintext}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Decryption or GCM integrity check failed: {repr(e)}")
+
+@app.get("/api/mft/settlements/{settlement_id}")
+def get_decrypted_settlement(settlement_id: int):
+    conn = get_db_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                    "SELECT filename, record_count, status, kek_version, encrypted_payload FROM mft_settlements WHERE id = %s", (settlement_id,), )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Settlement record not found")
+            fname, count, status, kek_ver, enc_payload = row
+            decrypted_lines = kms.decrypt_payload(enc_payload, context_aad=f"mft:{fname}").splitlines()
+            return {
+                    "id": settlement_id,
+                    "filename": fname,
+                    "record_count": count,
+                    "status": status,
+                    "kek_version": kek_ver,
+                    "decrypted_records": decrypted_lines,
+                    }
+    finally:
+        conn.close()
